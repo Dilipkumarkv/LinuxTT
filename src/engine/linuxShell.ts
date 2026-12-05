@@ -223,6 +223,8 @@ export function createInitialShellState(): ShellState {
   return {
     cwd: '/home/student',
     user: 'student',
+    effectiveUser: 'student',
+    sudoTimeout: 0,
     hostname: 'linuxlab',
     shellName: 'bash',
     fs: rootFs,
@@ -444,11 +446,23 @@ function runSingleCommand(rawSegment: string, state: ShellState): CommandResult 
     tokens[tokens.length - 1] = tokens[tokens.length - 1].slice(0, -1);
   }
 
-  // Strip sudo prefix smoothly
+  // Expire sudo elevation once the timeout lapses
+  if (state.effectiveUser === 'root' && state.sudoTimeout > 0 && Date.now() > state.sudoTimeout) {
+    state.effectiveUser = state.user;
+    state.sudoTimeout = 0;
+  }
+
+  // Handle sudo prefix: elevate to root for this command (and for 5 minutes after)
   if (tokens[0] === 'sudo') {
+    const userInfo = state.users[state.user];
+    if (!userInfo?.groups.includes('sudo')) {
+      return { output: `${state.user} is not in the sudoers file. This incident will be reported.`, isError: true, state };
+    }
+    state.effectiveUser = 'root';
+    state.sudoTimeout = Date.now() + 5 * 60 * 1000;
     tokens = tokens.slice(1);
     if (tokens.length === 0) {
-      return { output: 'usage: sudo <command>', isError: true, state };
+      return { output: '[sudo] password for student: ********\nPrivileges elevated to root for 5 minutes.', state };
     }
   }
 
@@ -493,6 +507,10 @@ function runSingleCommand(rawSegment: string, state: ShellState): CommandResult 
     case 'clear':
       return { output: '', clear: true, state };
 
+    case 'exit':
+    case 'logout':
+      return finish('This is a simulated lab shell — use the "Reset Sandbox" button to start a fresh session.');
+
     case 'help':
       return finish(
         [
@@ -517,7 +535,7 @@ function runSingleCommand(rawSegment: string, state: ShellState): CommandResult 
       return finish(state.cwd);
 
     case 'whoami':
-      return finish(state.user);
+      return finish(state.effectiveUser);
 
     case 'hostname':
       return finish(state.hostname);
@@ -722,7 +740,7 @@ function runSingleCommand(rawSegment: string, state: ShellState): CommandResult 
     }
 
     case 'tree': {
-      const targetPath = resolvePath(state.cwd, args[0] || state.cwd);
+      const targetPath = args[0] ? resolvePath(state.cwd, args[0]) : '/';
       const node = getNode(state.fs, targetPath);
       if (!node) return finish(`${args[0]} [error opening dir]`, true);
       return finish(renderTree(node).join('\n'));
@@ -758,6 +776,7 @@ function runSingleCommand(rawSegment: string, state: ShellState): CommandResult 
       const target = cleanArgs[1];
       const node = getNode(state.fs, resolvePath(state.cwd, target));
       if (!node) return finish(`chown: cannot access '${target}': No such file or directory`, true);
+      if (state.effectiveUser !== 'root') return finish('chown: Operation not permitted (requires root)', true);
       const [newOwner, newGroup] = ownerSpec.split(':');
       if (newOwner) node.owner = newOwner;
       if (newGroup) node.group = newGroup;
@@ -773,6 +792,7 @@ function runSingleCommand(rawSegment: string, state: ShellState): CommandResult 
       const target = args[mIdx + 2];
       const node = getNode(state.fs, resolvePath(state.cwd, target));
       if (!node) return finish(`setfacl: ${target}: No such file or directory`, true);
+      if (state.effectiveUser !== 'root') return finish('setfacl: Operation not permitted (requires root)', true);
       node.acls = node.acls || [];
       node.acls.push(rule);
       return finish(`ACL rule "${rule}" applied to ${target}.`);
@@ -869,6 +889,7 @@ function runSingleCommand(rawSegment: string, state: ShellState): CommandResult 
     case 'adduser': {
       const username = args.filter((a) => !a.startsWith('-')).pop();
       if (!username) return finish(`${cmd}: missing username`, true);
+      if (state.effectiveUser !== 'root') return finish(`${cmd}: Permission denied (requires root)`, true);
       if (state.users[username]) return finish(`${cmd}: user '${username}' already exists`, true);
       state.users[username] = { groups: [username], passwordSet: false, maxDays: 90 };
       if (!state.groups.includes(username)) state.groups.push(username);
@@ -882,6 +903,7 @@ function runSingleCommand(rawSegment: string, state: ShellState): CommandResult 
     case 'groupadd': {
       const groupName = args.filter((a) => !a.startsWith('-')).pop();
       if (!groupName) return finish('groupadd: missing group name', true);
+      if (state.effectiveUser !== 'root') return finish('groupadd: Permission denied (requires root)', true);
       if (!state.groups.includes(groupName)) {
         state.groups.push(groupName);
         const groupNode = getNode(state.fs, '/etc/group');
@@ -1024,6 +1046,9 @@ function runSingleCommand(rawSegment: string, state: ShellState): CommandResult 
       const pid = Number(pidArg);
       const idx = state.processes.findIndex((p) => p.pid === pid);
       if (idx === -1) return finish(`bash: kill: (${pid}) - No such process`, true);
+      if (state.processes[idx].user !== state.effectiveUser && state.effectiveUser !== 'root') {
+        return finish(`bash: kill: (${pid}) - Operation not permitted`, true);
+      }
       const killed = state.processes.splice(idx, 1)[0];
       return finish(`Terminated process ${killed.pid} (${killed.command}).`);
     }
@@ -1506,6 +1531,10 @@ export function executeCommand(rawInput: string, prevState: ShellState): Command
   }
 
   nextState.commandLog.push(trimmed);
+  // Cap the log so long lab sessions cannot grow memory without bound
+  if (nextState.commandLog.length > 500) {
+    nextState.commandLog = nextState.commandLog.slice(-500);
+  }
 
   // Support simple chained commands with &&
   if (trimmed.includes('&&')) {
@@ -1529,9 +1558,11 @@ export function executeCommand(rawInput: string, prevState: ShellState): Command
     const rightTokens = tokenize(right);
     if (rightTokens[0] === 'grep' && rightTokens[1]) {
       const term = rightTokens.find((t, i) => i > 0 && !t.startsWith('-')) || '';
-      const filtered = leftRes.output
+      // Columnar `ls` output is space-separated on one line — split it so grep filters per entry
+      const lines = leftRes.output
         .split('\n')
-        .filter((line) => line.toLowerCase().includes(term.toLowerCase()));
+        .flatMap((line) => (line.includes('  ') ? line.split(/\s{2,}/).filter(Boolean) : [line]));
+      const filtered = lines.filter((line) => line.toLowerCase().includes(term.toLowerCase()));
       return {
         output: filtered.join('\n') || `(no lines matched "${term}")`,
         state: leftRes.state,
@@ -1559,5 +1590,6 @@ export const AUTOCOMPLETE_COMMANDS = [
   'vgcreate', 'lvextend', 'mdadm', 'iotop', 'apt', 'dpkg', 'rpm', 'apt-add-repository',
   'ip', 'ping', 'traceroute', 'netstat', 'ufw', 'iptables', 'systemctl', 'nginx', 'apache2',
   'mysqldump', 'pg_dump', 'ssh', 'ssh-keygen', 'ssh-copy-id', 'scp', 'tar', 'rsync',
-  'edquota', 'fail2ban-client', 'auditctl', 'getenforce', 'sleep', 'head', 'tail', 'history', 'clear', 'help', 'sudo',
+  'edquota', 'fail2ban-client', 'auditctl', 'getenforce', 'sleep', 'head', 'tail', 'history', 'clear', 'help', 'sudo', 'exit',
+  'logout', 'aa-status',
 ];

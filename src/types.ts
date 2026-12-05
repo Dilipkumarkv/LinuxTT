@@ -47,9 +47,20 @@ export interface SimulatedProcess {
   command: string;
 }
 
+export interface CommandResult {
+  output: string;
+  isError?: boolean;
+  clear?: boolean;
+  state: ShellState;
+}
+
 export interface ShellState {
   cwd: string;
   user: string;
+  /** Effective user after sudo elevation ('student' until sudo is used). */
+  effectiveUser: string;
+  /** Timestamp (ms) when sudo privileges expire; 0 = not elevated. */
+  sudoTimeout: number;
   hostname: string;
   shellName: string;
   fs: ShellFileNode;

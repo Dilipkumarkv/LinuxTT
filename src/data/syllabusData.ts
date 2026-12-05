@@ -11,7 +11,7 @@ export const COURSE_INFO = {
   cieMarks: 50,
   seeMarks: 50,
   department: 'Department of Technical Education, Government of Karnataka',
-  pdfPath: '/assets/aistudio/Linux_2e2bfe77.pdf',
+  pdfPath: '/assets/syllabus-25cs41i.pdf',
 };
 
 export const COURSE_OUTCOMES: CourseOutcome[] = [

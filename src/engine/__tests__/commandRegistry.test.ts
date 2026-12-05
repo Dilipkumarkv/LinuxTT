@@ -130,8 +130,8 @@ describe('Shell Engine Integration', () => {
     });
 
     it('should remove directory with "rm -r"', () => {
-      executeCommand('mkdir testdir', initialState);
-      const result = executeCommand('rm -r testdir', initialState);
+      const mkdirResult = executeCommand('mkdir testdir', initialState);
+      const result = executeCommand('rm -r testdir', mkdirResult.state);
       expect(result.output).toBe('');
       const lsResult = executeCommand('ls', result.state);
       expect(lsResult.output).not.toContain('testdir/');
@@ -266,8 +266,8 @@ describe('Shell Engine Integration', () => {
     });
 
     it('should allow root commands after sudo elevation', () => {
-      executeCommand('sudo whoami', initialState);
-      const result = executeCommand('whoami', initialState);
+      const sudoResult = executeCommand('sudo whoami', initialState);
+      const result = executeCommand('whoami', sudoResult.state);
       expect(result.state.effectiveUser).toBe('root');
       expect(result.output).toBe('root');
     });
@@ -332,8 +332,8 @@ describe('Shell Engine Integration', () => {
     });
 
     it('should append output with >>', () => {
-      executeCommand('echo first > output.txt', initialState);
-      const result = executeCommand('echo second >> output.txt', initialState);
+      const first = executeCommand('echo first > output.txt', initialState);
+      const result = executeCommand('echo second >> output.txt', first.state);
       expect(result.output).toBe('');
       const catResult = executeCommand('cat output.txt', result.state);
       expect(catResult.output).toBe('first\nsecond');

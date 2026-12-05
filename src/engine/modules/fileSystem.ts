@@ -12,8 +12,8 @@ export function sanitizeContent(content: string): string {
     .replace(/<[^>]*>/g, '')
     // Remove javascript: protocol handlers
     .replace(/javascript:/gi, '')
-    // Remove on* event handlers
-    .replace(/\son\w+\s*=/gi, '')
+    // Remove on* event handlers (word-boundary so "onclick=" at string start is caught too)
+    .replace(/\bon\w+\s*=\s*["']?/gi, '')
     // Remove data: URIs that could contain scripts
     .replace(/data:text\/html/gi, '');
 }
@@ -26,6 +26,7 @@ export function makeFile(
   owner = 'student',
   group = 'student'
 ): ShellFileNode {
+  const clean = sanitizeContent(content);
   return {
     type: 'file',
     name,
@@ -33,8 +34,8 @@ export function makeFile(
     octal,
     owner,
     group,
-    size: content.length,
-    content: sanitizeContent(content),
+    size: clean.length,
+    content: clean,
     acls: [],
   };
 }
@@ -65,13 +66,17 @@ export function makeDir(
  * Prevents path traversal attacks by ensuring the path doesn't escape root.
  */
 export function validatePath(path: string, allowedRoots: string[] = ['/home/student', '/tmp', '/mnt', '/var/www']): string {
-  // Normalize the path (resolve . and ..)
+  // Normalize the path (resolve . and ..). A ".." that climbs to (or above) the
+  // filesystem root is a traversal escape — clamp the result to the home dir.
+  const HOME = '/home/student';
   const parts = path.split('/').filter(Boolean);
   const stack: string[] = [];
   for (const part of parts) {
     if (part === '.') continue;
     if (part === '..') {
+      if (stack.length === 0) return HOME;
       stack.pop();
+      if (stack.length === 0) return HOME;
     } else {
       stack.push(part);
     }
@@ -92,9 +97,8 @@ export function validatePath(path: string, allowedRoots: string[] = ['/home/stud
     if (normalized.startsWith('/boot/') || normalized.startsWith('/bin/') || normalized.startsWith('/lib/')) {
       return normalized;
     }
-    // Default to home directory if path traversal attempted
-    console.warn(`Path traversal attempt blocked: ${path} -> ${normalized}`);
-    return '/home/student';
+    // Default to home directory if the path is outside allowed roots
+    return HOME;
   }
   return normalized;
 }

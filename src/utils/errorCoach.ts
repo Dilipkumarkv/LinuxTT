@@ -84,6 +84,13 @@ const WINDOWS_TO_LINUX: Record<
     fixEn: 'In Linux, use "mv <oldname> <newname>" to rename files or folders.',
     fixKn: 'Linux ನಲ್ಲಿ ಹೆಸರು ಬದಲಿಸಲು "mv <oldname> <newname>" ಬಳಸಿ.',
   },
+  find: {
+    linux: 'grep',
+    whyEn: 'Windows "find" searches file contents; the Linux equivalent is "grep".',
+    whyKn: '"find" ಎಂಬುದು Windows ಕಮಾಂಡ್ ಪ್ರಾಂಪ್ಟ್ ಕಮಾಂಡ್ ಆಗಿದೆ; ಇದು Linux ನಲ್ಲಿ ಬಳಕೆಯಲ್ಲಿಲ್ಲ.',
+    fixEn: 'Use "grep <pattern> <file>" in Linux to search inside files.',
+    fixKn: 'ಈಗಿನ ಫೋಲ್ಡರ್‌ನಲ್ಲಿರುವ ಫೈಲ್‌ಗಳು ಮತ್ತು ಅನುಮತಿಗಳನ್ನು ನೋಡಲು "grep" ಬಳಸಿ.',
+  },
   tasklist: {
     linux: 'ps aux',
     whyEn: '"tasklist" is a Windows utility for listing processes.',
@@ -389,6 +396,8 @@ export function analyzeTerminalError(
   if (
     !hasSudo &&
     (lowerErr.includes('permission denied') ||
+      lowerErr.includes('operation not permitted') ||
+      lowerErr.includes('requires root') ||
       lowerErr.includes('must be root') ||
       lowerErr.includes('need root') ||
       lowerErr.includes('use sudo'))
@@ -674,6 +683,42 @@ export function analyzeTerminalError(
       whyKn: `"${cmdToken}" ಕಮಾಂಡ್ ಕೆಲಸ ಮಾಡಲು ಇನ್ನೂ ಹೆಚ್ಚಿನ ವಿವರ (ಫೈಲ್ ಹೆಸರು ಅಥವಾ ಆಯ್ಕೆ) ಬೇಕು.`,
       fixEn: 'Check the command syntax in the Quick Chips or Command Builder below and include the target name.',
       fixKn: 'ಕೆಳಗಿನ Quick Chips ಅಥವಾ Command Builder ನೋಡಿ ಪೂರ್ಣ ಕಮಾಂಡ್ ಟೈಪ್ ಮಾಡಿ.',
+    };
+  }
+
+  // 18a. Disk full
+  if (lowerErr.includes('no space left')) {
+    return {
+      categoryLabel: 'Disk Full',
+      whyEn: 'The disk has no free space left, so the copy/write could not complete.',
+      whyKn: 'ನೀವು ಕೊಟ್ಟ ಆಯ್ಕೆಗಳು ಅಥವಾ ಈಗಿನ ಸಿಸ್ಟಮ್ ಸ್ಥಿತಿಯೊಂದಿಗೆ ಈ ಕಮಾಂಡ್ ಪೂರ್ಣಗೊಳ್ಳಲಿಲ್ಲ.',
+      fixEn: 'Run "df -h" to see which partition is full, then free space (e.g. "rm" old logs or backups).',
+      fixKn: 'ಕಮಾಂಡ್ ಸ್ಪೆಲ್ಲಿಂಗ್, ಈಗಿನ ಫೋಲ್ಡರ್ ("pwd" / "ls -la") ಪರಿಶೀಲಿಸಿ ಅಥವಾ ಬಲಭಾಗದ Hint ನೋಡಿ ಮತ್ತೆ ಪ್ರಯತ್ನಿಸಿ.',
+      suggestedCommand: 'df -h',
+    };
+  }
+
+  // 18b. Network: connection refused (service not listening)
+  if (lowerErr.includes('connection refused')) {
+    return {
+      categoryLabel: 'Connection Refused',
+      whyEn: 'The remote machine rejected the connection — the service (e.g. SSH) is likely stopped or not listening on that port.',
+      whyKn: 'ನೀವು ಕೊಟ್ಟ ಆಯ್ಕೆಗಳು ಅಥವಾ ಈಗಿನ ಸಿಸ್ಟಮ್ ಸ್ಥಿತಿಯೊಂದಿಗೆ ಈ ಕಮಾಂಡ್ ಪೂರ್ಣಗೊಳ್ಳಲಿಲ್ಲ.',
+      fixEn: 'Check the service with "systemctl status ssh" on the server, or verify the port with "netstat -tlnp".',
+      fixKn: 'ಕಮಾಂಡ್ ಸ್ಪೆಲ್ಲಿಂಗ್, ಈಗಿನ ಫೋಲ್ಡರ್ ("pwd" / "ls -la") ಪರಿಶೀಲಿಸಿ ಅಥವಾ ಬಲಭಾಗದ Hint ನೋಡಿ ಮತ್ತೆ ಪ್ರಯತ್ನಿಸಿ.',
+      suggestedCommand: 'systemctl status ssh',
+    };
+  }
+
+  // 18c. Network: host unreachable
+  if (lowerErr.includes('unreachable')) {
+    return {
+      categoryLabel: 'Host Unreachable',
+      whyEn: 'No route to the target host — check the IP address, gateway and your own interface with "ip a" / "ip route".',
+      whyKn: 'ನೀವು ಕೊಟ್ಟ ಆಯ್ಕೆಗಳು ಅಥವಾ ಈಗಿನ ಸಿಸ್ಟಮ್ ಸ್ಥಿತಿಯೊಂದಿಗೆ ಈ ಕಮಾಂಡ್ ಪೂರ್ಣಗೊಳ್ಳಲಿಲ್ಲ.',
+      fixEn: 'Verify connectivity step by step: "ip a", "ip route", then "ping <gateway>".',
+      fixKn: 'ಕಮಾಂಡ್ ಸ್ಪೆಲ್ಲಿಂಗ್, ಈಗಿನ ಫೋಲ್ಡರ್ ("pwd" / "ls -la") ಪರಿಶೀಲಿಸಿ ಅಥವಾ ಬಲಭಾಗದ Hint ನೋಡಿ ಮತ್ತೆ ಪ್ರಯತ್ನಿಸಿ.',
+      suggestedCommand: 'ip route',
     };
   }
 

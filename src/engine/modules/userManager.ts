@@ -1,4 +1,5 @@
 import { ShellState } from '../../types';
+import { executeCommand } from '../linuxShell';
 
 /**
  * Checks if the current effective user has root privileges.
@@ -27,31 +28,17 @@ export function handleSudo(tokens: string[], state: ShellState): { output: strin
     return { output: `${state.user} is not in the sudoers file. This incident will be reported.`, isError: true, state };
   }
 
-  // Check if sudo timeout is active (5 minutes)
-  const now = Date.now();
-  const sudoActive = state.sudoTimeout > now;
-
-  // If sudo is already active or user explicitly runs sudo, elevate
-  if (sudoActive || tokens[0] !== 'sudo') {
-    state.effectiveUser = 'root';
-    state.sudoTimeout = now + 5 * 60 * 1000; // 5 minutes
-    
-    // If the command is 'sudo', remove it and execute the rest
-    const cmdTokens = tokens[0] === 'sudo' ? tokens.slice(1) : tokens;
-    if (cmdTokens.length === 0) {
-      return { output: '', state }; // Just elevated privileges
-    }
-    return { output: '', state, isError: false }; // Will be handled by caller
-  }
-
-  // First sudo use - prompt for password (simulated)
-  state.sudoTimeout = now + 5 * 60 * 1000;
+  // Elevate to root for this command (and keep it for 5 minutes)
   state.effectiveUser = 'root';
+  state.sudoTimeout = Date.now() + 5 * 60 * 1000;
+
   const cmdTokens = tokens[0] === 'sudo' ? tokens.slice(1) : tokens;
   if (cmdTokens.length === 0) {
-    return { output: '[sudo] password for student: ********\n[sudo] privileges elevated for 5 minutes', state };
+    return { output: '[sudo] password for student: ********\nPrivileges elevated to root for 5 minutes.', state };
   }
-  return { output: '', state, isError: false }; // Will be handled by caller
+  // Run the wrapped command with the elevated state
+  const res = executeCommand(cmdTokens.join(' '), state);
+  return { output: res.output, isError: res.isError, state: res.state };
 }
 
 /**
@@ -107,11 +94,12 @@ export function modifyUser(agIdx: number, args: string[], state: ShellState, isR
   if (!isRootUser && !isRoot(state)) {
     return { output: 'usermod: Permission denied (requires root)', isError: true };
   }
-  if (agIdx === -1 || args.length < agIdx + 3) {
+  // args includes the command name, so the -aG flag sits at agIdx + 1
+  if (agIdx < 0 || args[agIdx + 1] !== '-aG' || args.length < agIdx + 4) {
     return { output: 'usage: usermod -aG <group> <username>', isError: true };
   }
-  const group = args[agIdx + 1];
-  const user = args[agIdx + 2];
+  const group = args[agIdx + 2];
+  const user = args[agIdx + 3];
   if (!state.users[user]) return { output: `usermod: user '${user}' does not exist`, isError: true };
   if (!state.groups.includes(group)) state.groups.push(group);
   if (!state.users[user].groups.includes(group)) {

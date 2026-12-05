@@ -35,9 +35,11 @@ describe('File System Utilities', () => {
       expect(sanitizeContent(malicious)).toBe('alert(1)"');
     });
 
-    it('should remove data:text/html', () => {
+    it('should remove data:text/html URIs', () => {
       const malicious = 'data:text/html,<script>alert(1)</script>';
-      expect(sanitizeContent(malicious)).toBe(',<script>alert(1)</script>');
+      // Both the dangerous protocol and the script payload are stripped
+      expect(sanitizeContent(malicious)).toBe(',');
+      expect(sanitizeContent('data:text/html;base64,PHNjcmlwdD4=')).not.toContain('data:text/html');
     });
 
     it('should preserve normal text', () => {
@@ -211,7 +213,7 @@ describe('File System Utilities', () => {
       expect(octalToRwx('644')).toBe('rw-r--r--');
       expect(octalToRwx('600')).toBe('rw-------');
       expect(octalToRwx('700')).toBe('rwx------');
-      expect(octalToRwx('000')).toBe('----------');
+      expect(octalToRwx('000')).toBe('---------');
     });
 
     it('should convert 4-digit octal (stripping leading digit)', () => {
@@ -237,8 +239,8 @@ describe('File System Utilities', () => {
     it('should remove permissions', () => {
       const result = applySymbolicChmod('rwxr-xr-x', 'o-r');
       expect(result).not.toBeNull();
-      expect(result!.rwx).toBe('rwxr-x---');
-      expect(result!.octal).toBe('750');
+      expect(result!.rwx).toBe('rwxr-x--x');
+      expect(result!.octal).toBe('751');
     });
 
     it('should set permissions', () => {
